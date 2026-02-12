@@ -7,6 +7,7 @@ import org.example.cloudstorage.api.dto.response.AccessAndRefreshTokenDto;
 import org.example.cloudstorage.core.database.entity.User;
 import org.example.cloudstorage.core.database.repository.UserRepository;
 import org.example.cloudstorage.core.security.JwtService;
+import org.example.cloudstorage.core.security.RefreshTokenService;
 import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -18,29 +19,55 @@ public class DefaultAuthService implements AuthService {
     private final UserRepository userRepository;
     private final JwtService jwtService;
     private final PasswordEncoder passwordEncoder;
+    private final RefreshTokenService refreshTokenService;
 
     @Override
     public AccessAndRefreshTokenDto signIn(UserCredentialsDto userCredentialsDto){
+
         User user = userRepository.findByUsername(userCredentialsDto.getUsername())
                 .orElseThrow(() -> new BadCredentialsException("Invalid username or password"));
 
         if(!passwordEncoder.matches(userCredentialsDto.getPassword(), user.getPassword())){
-            throw new BadCredentialsException("Email or password is not correct");
+            throw new BadCredentialsException("Invalid username or password");
         }
 
-        return jwtService.generateAuthTokens(user.getUsername());
+        AccessAndRefreshTokenDto tokens = jwtService.generateAuthTokens(user.getUsername());
+
+        refreshTokenService.save(
+                user.getUsername(),
+                tokens.getRefreshToken(),
+                jwtService.getRefreshTokenExpirationMillis()
+        );
+
+        return tokens;
     }
 
     @Override
     public AccessAndRefreshTokenDto refresh(RefreshTokenDto refreshTokenDto){
-        if (refreshTokenDto == null || !jwtService.validateJwtToken(refreshTokenDto.getRefreshToken())){
+
+        if (refreshTokenDto == null ||
+                !jwtService.validateJwtToken(refreshTokenDto.getRefreshToken())) {
             throw new BadCredentialsException("Invalid refresh token");
         }
 
-        User user = userRepository.findByUsername(jwtService.getUsernameFromToken(refreshTokenDto.getRefreshToken()))
-                .orElseThrow(() -> new BadCredentialsException("User not found"));
+        String username = jwtService.getUsernameFromToken(refreshTokenDto.getRefreshToken());
 
-        return jwtService.refresh(user.getUsername(), refreshTokenDto.getRefreshToken());
+        String storedToken = refreshTokenService.get(username);
+
+        if (storedToken == null || !storedToken.equals(refreshTokenDto.getRefreshToken())) {
+            throw new BadCredentialsException("Refresh token not found or invalid");
+        }
+
+        AccessAndRefreshTokenDto tokens =
+                jwtService.generateAuthTokens(username);
+
+        refreshTokenService.save(
+                username,
+                tokens.getRefreshToken(),
+                jwtService.getRefreshTokenExpirationMillis()
+        );
+
+        return tokens;
     }
 
 

@@ -302,7 +302,7 @@ public class DefaultResourceService implements ResourceService {
     }
 
 
-    private String getUserPrefix() {
+    public String getUserPrefix() {
         Authentication auth = SecurityContextHolder.getContext().getAuthentication();
 
         if (auth == null || !(auth.getPrincipal() instanceof CustomUserDetails userDetails)) {

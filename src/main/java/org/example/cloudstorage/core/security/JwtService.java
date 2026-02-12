@@ -79,4 +79,7 @@ public class JwtService {
                 .getSubject();
     }
 
+    public long getRefreshTokenExpirationMillis() {
+        return 3 * 24 * 60 * 60 * 1000L;
+    }
 }

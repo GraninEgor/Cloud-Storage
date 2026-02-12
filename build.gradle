@@ -49,6 +49,9 @@ dependencies {
 	testImplementation 'org.springframework.boot:spring-boot-starter-test'
 	testImplementation 'org.testcontainers:junit-jupiter'
 	testImplementation 'org.testcontainers:postgresql'
+	testImplementation("org.testcontainers:testcontainers-minio:2.0.1")
+
+	implementation("org.springframework.boot:spring-boot-starter-data-redis")
 }
 
 tasks.named('test') {

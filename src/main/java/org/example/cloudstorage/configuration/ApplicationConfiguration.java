@@ -24,25 +24,20 @@ public class ApplicationConfiguration {
     @Value("${minio.bucket-name}")
     private String bucketName;
 
+    @Value("${spring.cloud.minio.url:http://localhost:9000}")
+    private String minioUrl;
+
+    @Value("${spring.cloud.minio.access-key:minioadmin}")
+    private String accessKey;
+
+    @Value("${spring.cloud.minio.secret-key:minioadmin}")
+    private String secretKey;
+
     @Bean
     public MinioClient minioClient() {
-        MinioClient minioClient = MinioClient.builder()
-                .endpoint("http://localhost:9000")
-                .credentials("minioadmin", "minioadmin")
+        return MinioClient.builder()
+                .endpoint(minioUrl)
+                .credentials(accessKey, secretKey)
                 .build();
-
-        createBuckerIfNotExists(minioClient);
-
-        return minioClient;
-    }
-
-    private void createBuckerIfNotExists(MinioClient minioClient) {
-        try {
-            if (!minioClient.bucketExists(BucketExistsArgs.builder().bucket(bucketName).build())) {
-                minioClient.makeBucket(MakeBucketArgs.builder().bucket(bucketName).build());
-            }
-        } catch (Exception e) {
-            throw new StorageAccessException("Failed to create bucket");
-        }
     }
 }
