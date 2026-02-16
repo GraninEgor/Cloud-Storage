@@ -62,7 +62,7 @@ public class ResourceController {
     }
 
     @GetMapping("resource/move")
-    public ResponseEntity<ResourceInfoDto> searchFiles(@RequestParam @ValidPath String from, @RequestParam @ValidPath String to){
+    public ResponseEntity<ResourceInfoDto> moveFiles(@RequestParam @ValidPath String from, @RequestParam @ValidPath String to){
         ResourceInfoDto resourceInfoDto = resourceService.changeResourcePath(from, to);
         return ResponseEntity.ok(resourceInfoDto);
     }
