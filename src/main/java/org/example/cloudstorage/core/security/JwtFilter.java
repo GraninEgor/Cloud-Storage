@@ -21,6 +21,8 @@ import java.io.IOException;
 @RequiredArgsConstructor
 public class JwtFilter extends OncePerRequestFilter {
 
+    private static final String BEARER_PREFIX = "Bearer ";
+
     private final JwtService jwtService;
     private final CustomUserService customUserService;
 
@@ -44,11 +46,11 @@ public class JwtFilter extends OncePerRequestFilter {
 
     private String getTokenFromRequest(HttpServletRequest request){
         String bearerToken = request.getHeader(HttpHeaders.AUTHORIZATION);
-        if (bearerToken == null || !bearerToken.startsWith("Bearer ")) {
+        if (bearerToken == null || !bearerToken.startsWith(BEARER_PREFIX)) {
             return null;
         }
 
-        return bearerToken.substring(7);
+        return bearerToken.substring(BEARER_PREFIX.length());
     }
 
 }

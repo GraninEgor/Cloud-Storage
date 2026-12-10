@@ -19,6 +19,8 @@ import org.springframework.security.web.authentication.UsernamePasswordAuthentic
 @RequiredArgsConstructor
 public class SecurityConfig {
 
+    private static final int PASSWORD_ENCODER_STRENGTH = 4;
+
     private final JwtFilter jwtFilter;
 
     @Bean
@@ -37,6 +39,6 @@ public class SecurityConfig {
 
     @Bean
     public PasswordEncoder getPasswordEncoder(){
-        return new BCryptPasswordEncoder(4);
+        return new BCryptPasswordEncoder(PASSWORD_ENCODER_STRENGTH);
     }
 }

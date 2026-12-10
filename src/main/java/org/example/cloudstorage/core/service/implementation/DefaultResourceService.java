@@ -54,6 +54,8 @@ import static org.example.cloudstorage.core.util.ResourcePathUtil.isFileNameVali
 @RequiredArgsConstructor
 public class DefaultResourceService implements ResourceService {
 
+    private static final long UPLOAD_PART_SIZE = 10 * 1024 * 1024;
+
     private final MinioClient minioClient;
     private final ResourceMapper resourceMapper;
     private final StoragePathResolver storagePathResolver;
@@ -82,7 +84,7 @@ public class DefaultResourceService implements ResourceService {
         }
 
         try {
-            minioClient.putObject(PutObjectArgs.builder().bucket(BUCKET_NAME).object(storagePathResolver.buildAbsolutePath(path, file.getOriginalFilename())).stream(file.getInputStream(), -1, 10485760).build());
+            minioClient.putObject(PutObjectArgs.builder().bucket(BUCKET_NAME).object(storagePathResolver.buildAbsolutePath(path, file.getOriginalFilename())).stream(file.getInputStream(), -1, UPLOAD_PART_SIZE).build());
         } catch (IOException e) {
             throw new StorageAccessException(e.getMessage());
         } catch (Exception e){

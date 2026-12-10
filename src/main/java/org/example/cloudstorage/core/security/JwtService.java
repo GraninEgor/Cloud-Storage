@@ -16,6 +16,9 @@ import java.util.Date;
 @Component
 public class JwtService {
 
+    private static final long ACCESS_TOKEN_EXPIRATION_MINUTES = 180;
+    private static final long REFRESH_TOKEN_EXPIRATION_DAYS = 3;
+
     @Value("mysupersecretkeymysupersecretkeymysupersecretkey")
     private String jwtSecret;
 
@@ -35,7 +38,7 @@ public class JwtService {
 
 
     private String generateAccessToken(String username){
-        Date date = Date.from(LocalDateTime.now().plusMinutes(180).atZone(ZoneId.systemDefault()).toInstant());
+        Date date = Date.from(LocalDateTime.now().plusMinutes(ACCESS_TOKEN_EXPIRATION_MINUTES).atZone(ZoneId.systemDefault()).toInstant());
         return Jwts.builder()
                 .setSubject(username)
                 .setExpiration(date)
@@ -44,7 +47,7 @@ public class JwtService {
     }
 
     private String generateRefreshToken(String username){
-        Date date = Date.from(LocalDateTime.now().plusDays(3).atZone(ZoneId.systemDefault()).toInstant());
+        Date date = Date.from(LocalDateTime.now().plusDays(REFRESH_TOKEN_EXPIRATION_DAYS).atZone(ZoneId.systemDefault()).toInstant());
         return Jwts.builder()
                 .setSubject(username)
                 .setExpiration(date)
@@ -80,6 +83,6 @@ public class JwtService {
     }
 
     public long getRefreshTokenExpirationMillis() {
-        return 3 * 24 * 60 * 60 * 1000L;
+        return REFRESH_TOKEN_EXPIRATION_DAYS * 24 * 60 * 60 * 1000L;
     }
 }
