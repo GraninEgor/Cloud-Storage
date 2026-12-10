@@ -19,7 +19,7 @@ public class JwtService {
     private static final long ACCESS_TOKEN_EXPIRATION_MINUTES = 180;
     private static final long REFRESH_TOKEN_EXPIRATION_DAYS = 3;
 
-    @Value("mysupersecretkeymysupersecretkeymysupersecretkey")
+    @Value("${jwt.secret}")
     private String jwtSecret;
 
     public AccessAndRefreshTokenDto generateAuthTokens(String username){
