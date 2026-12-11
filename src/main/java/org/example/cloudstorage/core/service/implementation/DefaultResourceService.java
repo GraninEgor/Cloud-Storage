@@ -28,20 +28,17 @@ import org.example.cloudstorage.core.exception.ObjectAlreadyExistsException;
 import org.example.cloudstorage.core.exception.ObjectNotFoundException;
 import org.example.cloudstorage.core.exception.StorageAccessException;
 import org.example.cloudstorage.core.mapper.ResourceMapper;
-import org.example.cloudstorage.core.security.CustomUserDetails;
 import org.example.cloudstorage.core.service.ResourceService;
+import org.example.cloudstorage.core.service.ZipStreamArchiver;
 import org.example.cloudstorage.core.util.ResourcePathUtil;
 import org.example.cloudstorage.core.util.ResourceType;
+import org.example.cloudstorage.core.util.StoragePathResolver;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.io.InputStreamResource;
-import org.springframework.security.authentication.AuthenticationCredentialsNotFoundException;
-import org.springframework.security.core.Authentication;
-import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.ByteArrayInputStream;
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.security.InvalidKeyException;
@@ -50,8 +47,6 @@ import java.util.ArrayList;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.Objects;
-import java.util.zip.ZipEntry;
-import java.util.zip.ZipOutputStream;
 
 import static org.example.cloudstorage.core.util.ResourcePathUtil.isFileNameValid;
 
@@ -61,6 +56,8 @@ public class DefaultResourceService implements ResourceService {
 
     private final MinioClient minioClient;
     private final ResourceMapper resourceMapper;
+    private final StoragePathResolver storagePathResolver;
+    private final ZipStreamArchiver zipStreamArchiver;
 
     @Value("${minio.bucket-name}")
     private String BUCKET_NAME;
@@ -80,12 +77,12 @@ public class DefaultResourceService implements ResourceService {
             throw new InvalidInputDataException("Invalid file name");
         }
 
-        if (isResourceExists(buildAbsolutePath(path, file.getOriginalFilename()))) {
+        if (isResourceExists(storagePathResolver.buildAbsolutePath(path, file.getOriginalFilename()))) {
             throw new ObjectAlreadyExistsException("Object with same name already exists");
         }
 
         try {
-            minioClient.putObject(PutObjectArgs.builder().bucket(BUCKET_NAME).object(buildAbsolutePath(path, file.getOriginalFilename())).stream(file.getInputStream(), -1, 10485760).build());
+            minioClient.putObject(PutObjectArgs.builder().bucket(BUCKET_NAME).object(storagePathResolver.buildAbsolutePath(path, file.getOriginalFilename())).stream(file.getInputStream(), -1, 10485760).build());
         } catch (IOException e) {
             throw new StorageAccessException(e.getMessage());
         } catch (Exception e){
@@ -101,7 +98,7 @@ public class DefaultResourceService implements ResourceService {
     public ResourceInfoDto getInfo(String path) {
         try {
             StatObjectResponse response = minioClient.statObject(
-                    StatObjectArgs.builder().bucket(BUCKET_NAME).object(buildAbsolutePath(path)).build());
+                    StatObjectArgs.builder().bucket(BUCKET_NAME).object(storagePathResolver.buildAbsolutePath(path)).build());
             return resourceMapper.toDto(response);
         } catch (MinioException e) {
             throw new StorageAccessException(e.getMessage());
@@ -112,7 +109,7 @@ public class DefaultResourceService implements ResourceService {
 
     @Override
     public void delete(String path) {
-        if (!isResourceExists(buildAbsolutePath(path))){
+        if (!isResourceExists(storagePathResolver.buildAbsolutePath(path))){
             throw new ObjectNotFoundException("Object doesn't exist");
         }
 
@@ -130,7 +127,7 @@ public class DefaultResourceService implements ResourceService {
                     minioClient.removeObjects(RemoveObjectsArgs.builder().bucket(BUCKET_NAME).objects(objects).build());
                 }
                 case FILE -> {
-                    minioClient.removeObject(RemoveObjectArgs.builder().bucket(BUCKET_NAME).object(buildAbsolutePath(path)).build());
+                    minioClient.removeObject(RemoveObjectArgs.builder().bucket(BUCKET_NAME).object(storagePathResolver.buildAbsolutePath(path)).build());
                 }
             }
         } catch (MinioException e) {
@@ -142,7 +139,7 @@ public class DefaultResourceService implements ResourceService {
 
     @Override
     public InputStreamResource getResource(String path) {
-        if (!isResourceExists(buildAbsolutePath(path))){
+        if (!isResourceExists(storagePathResolver.buildAbsolutePath(path))){
             throw new ObjectNotFoundException("Object doesn't exist");
         }
 
@@ -151,34 +148,20 @@ public class DefaultResourceService implements ResourceService {
                 case DIRECTORY -> {
                     List<String> recoursesPaths = getDirectoryRecoursesPaths(path);
 
-                    ByteArrayOutputStream byteArrayOutputStream = new ByteArrayOutputStream();
-                    try (ZipOutputStream zipOutputStream = new ZipOutputStream(byteArrayOutputStream)) {
-                        for (String resourcePath : recoursesPaths) {
-                            try (InputStream is = minioClient.getObject(
+                    InputStream zipStream = zipStreamArchiver.zip(recoursesPaths, resourcePath ->
+                            minioClient.getObject(
                                     GetObjectArgs.builder()
                                             .bucket(BUCKET_NAME)
                                             .object(resourcePath)
-                                            .build())) {
+                                            .build()));
 
-                                ZipEntry entry = new ZipEntry(resourcePath);
-                                zipOutputStream.putNextEntry(entry);
-
-                                byte[] buffer = new byte[4096];
-                                int len;
-                                while ((len = is.read(buffer)) > 0) {
-                                    zipOutputStream.write(buffer, 0, len);
-                                }
-                                zipOutputStream.closeEntry();
-                            }
-                        }
-                    }
-                    return new InputStreamResource(new ByteArrayInputStream(byteArrayOutputStream.toByteArray()));
+                    return new InputStreamResource(zipStream);
                 }
                 case FILE -> {
                     InputStream file = minioClient.getObject(
                             GetObjectArgs.builder()
                                     .bucket(BUCKET_NAME)
-                                    .object(buildAbsolutePath(path))
+                                    .object(storagePathResolver.buildAbsolutePath(path))
                                     .build());
 
                     return new InputStreamResource(file);
@@ -217,7 +200,7 @@ public class DefaultResourceService implements ResourceService {
             throw new InvalidInputDataException("The path to the object is not absolute");
         }
 
-        if (!isResourceExists(buildAbsolutePath(from))){
+        if (!isResourceExists(storagePathResolver.buildAbsolutePath(from))){
             throw new ObjectNotFoundException("Object doesn't exist");
         }
 
@@ -225,11 +208,11 @@ public class DefaultResourceService implements ResourceService {
             minioClient.copyObject(
                     CopyObjectArgs.builder()
                             .bucket(BUCKET_NAME)
-                            .object(buildAbsolutePath(to))
+                            .object(storagePathResolver.buildAbsolutePath(to))
                             .source(
                                     CopySource.builder()
                                             .bucket(BUCKET_NAME)
-                                            .object(buildAbsolutePath(from))
+                                            .object(storagePathResolver.buildAbsolutePath(from))
                                             .build())
                             .build());
         } catch (MinioException e) {
@@ -249,7 +232,7 @@ public class DefaultResourceService implements ResourceService {
 
         try {
             minioClient.putObject(
-                    PutObjectArgs.builder().bucket(BUCKET_NAME).object(buildAbsolutePath(path)).stream(
+                    PutObjectArgs.builder().bucket(BUCKET_NAME).object(storagePathResolver.buildAbsolutePath(path)).stream(
                                     new ByteArrayInputStream(new byte[] {}), 0, -1)
                             .build());
             return getInfo(path);
@@ -269,7 +252,7 @@ public class DefaultResourceService implements ResourceService {
         Iterable<Result<Item>> results = minioClient.listObjects(
                 ListObjectsArgs.builder()
                         .bucket(BUCKET_NAME)
-                        .prefix(buildAbsolutePath(path))
+                        .prefix(storagePathResolver.buildAbsolutePath(path))
                         .recursive(recursively)
                         .build());
 
@@ -286,7 +269,7 @@ public class DefaultResourceService implements ResourceService {
         List<String> resourcesPaths = new LinkedList<>();
 
         Iterable<Result<Item>> results = minioClient.listObjects(
-                ListObjectsArgs.builder().bucket(BUCKET_NAME).prefix(buildAbsolutePath(path)).recursive(true).build());
+                ListObjectsArgs.builder().bucket(BUCKET_NAME).prefix(storagePathResolver.buildAbsolutePath(path)).recursive(true).build());
 
         try {
             for(Result<Item> result : results){
@@ -301,16 +284,6 @@ public class DefaultResourceService implements ResourceService {
         return resourcesPaths;
     }
 
-
-    public String getUserPrefix() {
-        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
-
-        if (auth == null || !(auth.getPrincipal() instanceof CustomUserDetails userDetails)) {
-            throw new AuthenticationCredentialsNotFoundException("User not authenticated");
-        }
-
-        return "user-%s-files".formatted(userDetails.getUsername());
-    }
 
     private boolean isResourceExists(String absolutePath) {
         try {
@@ -328,24 +301,6 @@ public class DefaultResourceService implements ResourceService {
             throw new StorageAccessException("MinIO error while checking object existence");
         } catch (Exception e) {
             throw new StorageAccessException("Unexpected error while checking object existence");
-        }
-    }
-
-    private String buildAbsolutePath(String path){
-        if (path.equals("/")){
-            return getUserPrefix() + path;
-        }
-        else{
-            return getUserPrefix() + "/" + path;
-        }
-    }
-
-    private String buildAbsolutePath(String path, String fileName){
-        if (path.equals("/")){
-            return getUserPrefix() + path + fileName;
-        }
-        else{
-            return getUserPrefix() + "/" + path + fileName;
         }
     }
 
