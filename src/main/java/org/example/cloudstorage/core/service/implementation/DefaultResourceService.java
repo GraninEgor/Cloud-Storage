@@ -98,15 +98,11 @@ public class DefaultResourceService implements ResourceService {
 
     @Override
     public ResourceInfoDto getInfo(String path) {
-        try {
+        return executeStorageOperation(() -> {
             StatObjectResponse response = minioClient.statObject(
                     StatObjectArgs.builder().bucket(BUCKET_NAME).object(storagePathResolver.buildAbsolutePath(path)).build());
             return resourceMapper.toDto(response);
-        } catch (MinioException e) {
-            throw new StorageAccessException(e.getMessage());
-        } catch (Exception e){
-            throw new RuntimeException(e);
-        }
+        });
     }
 
     @Override
@@ -115,7 +111,7 @@ public class DefaultResourceService implements ResourceService {
             throw new ObjectNotFoundException("Object doesn't exist");
         }
 
-        try {
+        executeStorageOperation(() -> {
             switch (ResourcePathUtil.getType(path)) {
                 case DIRECTORY -> {
                     List<String> resourcePaths = getDirectoryRecoursesPaths(path);
@@ -132,11 +128,8 @@ public class DefaultResourceService implements ResourceService {
                     minioClient.removeObject(RemoveObjectArgs.builder().bucket(BUCKET_NAME).object(storagePathResolver.buildAbsolutePath(path)).build());
                 }
             }
-        } catch (MinioException e) {
-            throw new StorageAccessException(e.getMessage());
-        } catch (Exception e){
-            throw new RuntimeException(e);
-        }
+            return null;
+        });
     }
 
     @Override
@@ -145,15 +138,26 @@ public class DefaultResourceService implements ResourceService {
             throw new ObjectNotFoundException("Object doesn't exist");
         }
 
-        try {
+        return executeStorageOperation(() -> {
             return switch (ResourcePathUtil.getType(path)) {
                 case DIRECTORY -> new InputStreamResource(zipDirectory(path));
                 case FILE -> new InputStreamResource(loadFileStream(path));
                 default -> throw new IllegalArgumentException("Unknown resource type: " + path);
             };
+        });
+    }
+
+    @FunctionalInterface
+    private interface StorageOperation<T> {
+        T run() throws Exception;
+    }
+
+    private <T> T executeStorageOperation(StorageOperation<T> operation) {
+        try {
+            return operation.run();
         } catch (MinioException e) {
             throw new StorageAccessException(e.getMessage());
-        } catch (Exception e){
+        } catch (Exception e) {
             throw new RuntimeException(e);
         }
     }
@@ -205,7 +209,7 @@ public class DefaultResourceService implements ResourceService {
             throw new ObjectNotFoundException("Object doesn't exist");
         }
 
-        try{
+        executeStorageOperation(() -> {
             minioClient.copyObject(
                     CopyObjectArgs.builder()
                             .bucket(BUCKET_NAME)
@@ -216,11 +220,8 @@ public class DefaultResourceService implements ResourceService {
                                             .object(storagePathResolver.buildAbsolutePath(from))
                                             .build())
                             .build());
-        } catch (MinioException e) {
-            throw new StorageAccessException(e.getMessage());
-        } catch (Exception e){
-            throw new RuntimeException(e);
-        }
+            return null;
+        });
 
         return getInfo(to);
     }
@@ -231,17 +232,13 @@ public class DefaultResourceService implements ResourceService {
             throw new InvalidInputDataException("Path is not a directory");
         }
 
-        try {
+        return executeStorageOperation(() -> {
             minioClient.putObject(
                     PutObjectArgs.builder().bucket(BUCKET_NAME).object(storagePathResolver.buildAbsolutePath(path)).stream(
                                     new ByteArrayInputStream(new byte[] {}), 0, -1)
                             .build());
             return getInfo(path);
-        } catch (MinioException e) {
-            throw new StorageAccessException(e.getMessage());
-        } catch (Exception e) {
-            throw new RuntimeException(e);
-        }
+        });
     }
 
     @Override
@@ -257,13 +254,7 @@ public class DefaultResourceService implements ResourceService {
                         .recursive(recursively)
                         .build());
 
-        try {
-            return resourceMapper.toDtos(results);
-        } catch (MinioException e) {
-            throw new StorageAccessException(e.getMessage());
-        } catch (Exception e) {
-            throw new RuntimeException(e);
-        }
+        return executeStorageOperation(() -> resourceMapper.toDtos(results));
     }
 
     private List<String> getDirectoryRecoursesPaths(String path){
@@ -272,15 +263,12 @@ public class DefaultResourceService implements ResourceService {
         Iterable<Result<Item>> results = minioClient.listObjects(
                 ListObjectsArgs.builder().bucket(BUCKET_NAME).prefix(storagePathResolver.buildAbsolutePath(path)).recursive(true).build());
 
-        try {
+        executeStorageOperation(() -> {
             for(Result<Item> result : results){
                 resourcesPaths.add(result.get().objectName());
             }
-        } catch (MinioException e) {
-            throw new StorageAccessException(e.getMessage());
-        } catch (Exception e) {
-            throw new RuntimeException(e);
-        }
+            return null;
+        });
 
         return resourcesPaths;
     }

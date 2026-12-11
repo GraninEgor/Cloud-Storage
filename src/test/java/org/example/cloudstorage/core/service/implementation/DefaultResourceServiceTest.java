@@ -201,4 +201,122 @@ class DefaultResourceServiceTest {
 
         assertEquals("MinIO error while checking object existence", ex.getMessage());
     }
+
+    @Test
+    void getInfo_minioError_throwsStorageAccessException() throws Exception {
+        mockResolvePath();
+        doThrow(new InsufficientDataException("stat-boom")).when(minioClient).statObject(any());
+
+        StorageAccessException ex = assertThrows(StorageAccessException.class,
+                () -> service.getInfo("report.txt"));
+
+        assertEquals("stat-boom", ex.getMessage());
+    }
+
+    @Test
+    void getInfo_unexpectedError_throwsRuntimeException() throws Exception {
+        mockResolvePath();
+        RuntimeException boom = new RuntimeException("boom");
+        doThrow(boom).when(minioClient).statObject(any());
+
+        RuntimeException ex = assertThrows(RuntimeException.class,
+                () -> service.getInfo("report.txt"));
+
+        assertSame(boom, ex.getCause());
+    }
+
+    @Test
+    void delete_minioError_throwsStorageAccessException() throws Exception {
+        mockResolvePath();
+        doThrow(errorResponse("AccessDenied", "denied")).when(minioClient).removeObject(any());
+
+        StorageAccessException ex = assertThrows(StorageAccessException.class,
+                () -> service.delete("report.txt"));
+
+        assertEquals("denied", ex.getMessage());
+    }
+
+    @Test
+    void delete_unexpectedError_throwsRuntimeException() throws Exception {
+        mockResolvePath();
+        when(minioClient.listObjects(any())).thenReturn(List.of());
+        RuntimeException boom = new RuntimeException("boom");
+        doThrow(boom).when(minioClient).removeObjects(any());
+
+        RuntimeException ex = assertThrows(RuntimeException.class,
+                () -> service.delete("user-files/"));
+
+        assertSame(boom, ex.getCause());
+    }
+
+    @Test
+    void createDirectory_minioError_throwsStorageAccessException() throws Exception {
+        mockResolvePath();
+        doThrow(new InsufficientDataException("put-boom")).when(minioClient).putObject(any());
+
+        StorageAccessException ex = assertThrows(StorageAccessException.class,
+                () -> service.createDirectory("user-files/"));
+
+        assertEquals("put-boom", ex.getMessage());
+    }
+
+    @Test
+    void createDirectory_unexpectedError_throwsRuntimeException() throws Exception {
+        mockResolvePath();
+        RuntimeException boom = new RuntimeException("boom");
+        doThrow(boom).when(minioClient).putObject(any());
+
+        RuntimeException ex = assertThrows(RuntimeException.class,
+                () -> service.createDirectory("user-files/"));
+
+        assertSame(boom, ex.getCause());
+    }
+
+    @Test
+    void changeResourcePath_minioError_throwsStorageAccessException() throws Exception {
+        mockResolvePath();
+        doThrow(new InsufficientDataException("copy-boom")).when(minioClient).copyObject(any());
+
+        StorageAccessException ex = assertThrows(StorageAccessException.class,
+                () -> service.changeResourcePath("report.txt", "copy.txt"));
+
+        assertEquals("copy-boom", ex.getMessage());
+    }
+
+    @Test
+    void changeResourcePath_unexpectedError_throwsRuntimeException() throws Exception {
+        mockResolvePath();
+        RuntimeException boom = new RuntimeException("boom");
+        doThrow(boom).when(minioClient).copyObject(any());
+
+        RuntimeException ex = assertThrows(RuntimeException.class,
+                () -> service.changeResourcePath("report.txt", "copy.txt"));
+
+        assertSame(boom, ex.getCause());
+    }
+
+    @Test
+    void getDirectoryResources_minioError_throwsStorageAccessException() throws Exception {
+        mockResolvePath();
+        when(minioClient.listObjects(any())).thenReturn(List.of());
+        doThrow(new InsufficientDataException("list-boom")).when(resourceMapper).toDtos(any());
+
+        StorageAccessException ex = assertThrows(StorageAccessException.class,
+                () -> service.getDirectoryResources("user-files/", true));
+
+        assertEquals("list-boom", ex.getMessage());
+    }
+
+    @Test
+    void getDirectoryResources_unexpectedError_throwsRuntimeException() throws Exception {
+        mockResolvePath();
+        when(minioClient.listObjects(any())).thenReturn(List.of());
+        RuntimeException boom = new RuntimeException("boom");
+        doThrow(boom).when(resourceMapper).toDtos(any());
+
+        RuntimeException ex = assertThrows(RuntimeException.class,
+                () -> service.getDirectoryResources("user-files/", true));
+
+        assertSame(boom, ex.getCause());
+    }
 }
