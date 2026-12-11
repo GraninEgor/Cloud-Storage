@@ -23,7 +23,7 @@ public class AuthController {
     private final RefreshTokenService refreshTokenService;
 
     @PostMapping("sign-in")
-    public ResponseEntity<AccessAndRefreshTokenDto> singIn(@Valid @RequestBody UserCredentialsDto userCredentialsDto){
+    public ResponseEntity<AccessAndRefreshTokenDto> signIn(@Valid @RequestBody UserCredentialsDto userCredentialsDto){
         AccessAndRefreshTokenDto accessAndRefreshTokenDto = authService.signIn(userCredentialsDto);
         return ResponseEntity.ok(accessAndRefreshTokenDto);
     }
