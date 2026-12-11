@@ -146,35 +146,34 @@ public class DefaultResourceService implements ResourceService {
         }
 
         try {
-            switch (ResourcePathUtil.getType(path)) {
-                case DIRECTORY -> {
-                    List<String> recoursesPaths = getDirectoryRecoursesPaths(path);
-
-                    InputStream zipStream = zipStreamArchiver.zip(recoursesPaths, resourcePath ->
-                            minioClient.getObject(
-                                    GetObjectArgs.builder()
-                                            .bucket(BUCKET_NAME)
-                                            .object(resourcePath)
-                                            .build()));
-
-                    return new InputStreamResource(zipStream);
-                }
-                case FILE -> {
-                    InputStream file = minioClient.getObject(
-                            GetObjectArgs.builder()
-                                    .bucket(BUCKET_NAME)
-                                    .object(storagePathResolver.buildAbsolutePath(path))
-                                    .build());
-
-                    return new InputStreamResource(file);
-                }
+            return switch (ResourcePathUtil.getType(path)) {
+                case DIRECTORY -> new InputStreamResource(zipDirectory(path));
+                case FILE -> new InputStreamResource(loadFileStream(path));
                 default -> throw new IllegalArgumentException("Unknown resource type: " + path);
-            }
+            };
         } catch (MinioException e) {
             throw new StorageAccessException(e.getMessage());
         } catch (Exception e){
             throw new RuntimeException(e);
         }
+    }
+
+    private InputStream zipDirectory(String path) throws Exception {
+        List<String> recoursesPaths = getDirectoryRecoursesPaths(path);
+        return zipStreamArchiver.zip(recoursesPaths, resourcePath ->
+                minioClient.getObject(
+                        GetObjectArgs.builder()
+                                .bucket(BUCKET_NAME)
+                                .object(resourcePath)
+                                .build()));
+    }
+
+    private InputStream loadFileStream(String path) throws Exception {
+        return minioClient.getObject(
+                GetObjectArgs.builder()
+                        .bucket(BUCKET_NAME)
+                        .object(storagePathResolver.buildAbsolutePath(path))
+                        .build());
     }
 
     @Override
