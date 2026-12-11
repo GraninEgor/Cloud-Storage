@@ -2,7 +2,6 @@ package org.example.cloudstorage.core.util;
 
 public class ResourcePathUtil {
 
-    private static final String validPathRegex = "^(?!/)(?!.*//)(?:[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*/?)$";
     private static final String VALID_FILE_NAME = "^(?!\\/)(?!.*\\/$)[A-Za-z0-9._\\/-]+$";
 
     public static String getResourceName(String path){
