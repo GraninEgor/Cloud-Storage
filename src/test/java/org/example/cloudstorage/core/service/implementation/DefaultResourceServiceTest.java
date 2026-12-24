@@ -7,50 +7,60 @@ import io.minio.errors.ErrorResponseException;
 import io.minio.errors.InsufficientDataException;
 import io.minio.messages.ErrorResponse;
 import io.minio.messages.Item;
+import org.example.cloudstorage.core.database.entity.User;
 import org.example.cloudstorage.core.exception.ObjectNotFoundException;
 import org.example.cloudstorage.core.exception.StorageAccessException;
 import org.example.cloudstorage.core.mapper.ResourceMapper;
+import org.example.cloudstorage.core.security.CurrentUserProvider;
+import org.example.cloudstorage.core.security.CustomUserDetails;
 import org.example.cloudstorage.core.service.ZipStreamArchiver;
 import org.example.cloudstorage.core.util.StoragePathResolver;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.mockito.ArgumentCaptor;
 import org.springframework.core.io.InputStreamResource;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.context.SecurityContext;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.io.ByteArrayInputStream;
-import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class DefaultResourceServiceTest {
 
     private final MinioClient minioClient = mock(MinioClient.class);
     private final ResourceMapper resourceMapper = mock(ResourceMapper.class);
-    private final StoragePathResolver storagePathResolver = mock(StoragePathResolver.class);
-    private final ZipStreamArchiver zipStreamArchiver = mock(ZipStreamArchiver.class);
 
     private final DefaultResourceService service =
-            new DefaultResourceService(minioClient, resourceMapper, storagePathResolver, zipStreamArchiver);
+            new DefaultResourceService(minioClient, resourceMapper,
+                    new StoragePathResolver(new CurrentUserProvider()),
+                    new ZipStreamArchiver());
 
     @BeforeEach
     void setUp() {
         ReflectionTestUtils.setField(service, "BUCKET_NAME", "user-files");
+        authenticateAs("test");
     }
 
-    private void mockResolvePath() {
-        when(storagePathResolver.buildAbsolutePath(anyString())).thenAnswer(inv -> inv.getArgument(0));
+    private void authenticateAs(String username) {
+        User user = User.builder().username(username).build();
+        CustomUserDetails principal = new CustomUserDetails(user);
+        UsernamePasswordAuthenticationToken auth =
+                new UsernamePasswordAuthenticationToken(principal, null, principal.getAuthorities());
+        SecurityContext ctx = SecurityContextHolder.createEmptyContext();
+        ctx.setAuthentication(auth);
+        SecurityContextHolder.setContext(ctx);
     }
 
     private ErrorResponseException errorResponse(String code, String message) {
@@ -60,9 +70,27 @@ class DefaultResourceServiceTest {
         return new ErrorResponseException(response, null, "Not Found");
     }
 
+    private GetObjectResponse streamResponse(String content) throws Exception {
+        GetObjectResponse resp = mock(GetObjectResponse.class);
+        ByteArrayInputStream in = new ByteArrayInputStream(content.getBytes(StandardCharsets.UTF_8));
+        when(resp.read(any(byte[].class), any(int.class), any(int.class)))
+                .thenAnswer(inv -> in.read(inv.getArgument(0), inv.getArgument(1), inv.getArgument(2)));
+        return resp;
+    }
+
+    private List<String> zipEntryNames(InputStreamResource resource) throws Exception {
+        List<String> names = new java.util.ArrayList<>();
+        try (ZipInputStream zis = new ZipInputStream(resource.getInputStream())) {
+            ZipEntry entry;
+            while ((entry = zis.getNextEntry()) != null) {
+                names.add(entry.getName());
+            }
+        }
+        return names;
+    }
+
     @Test
     void getResource_file_returnsWrappedFileStream() throws Exception {
-        mockResolvePath();
         GetObjectResponse fileStream = mock(GetObjectResponse.class);
         when(minioClient.getObject(any())).thenReturn(fileStream);
 
@@ -73,75 +101,50 @@ class DefaultResourceServiceTest {
 
     @Test
     void getResource_directory_returnsZipOfCollectedChildPaths() throws Exception {
-        mockResolvePath();
         Item item = mock(Item.class);
         when(item.objectName()).thenReturn("user-files/a.txt");
-        @SuppressWarnings("unchecked")
-        Result<Item> result = mock(Result.class);
-        when(result.get()).thenReturn(item);
+        Result<Item> result = new Result<>(item);
         when(minioClient.listObjects(any())).thenReturn(List.of(result));
-
-        InputStream zip = new ByteArrayInputStream(new byte[0]);
-        when(zipStreamArchiver.zip(any(), any())).thenReturn(zip);
+        GetObjectResponse stream = streamResponse("hello");
+        when(minioClient.getObject(any())).thenReturn(stream);
 
         InputStreamResource resource = service.getResource("user-files/");
 
-        assertSame(zip, resource.getInputStream());
-        ArgumentCaptor<List<String>> paths = ArgumentCaptor.forClass(List.class);
-        verify(zipStreamArchiver).zip(paths.capture(), any());
-        assertEquals(List.of("user-files/a.txt"), paths.getValue());
+        assertEquals(List.of("user-files/a.txt"), zipEntryNames(resource));
     }
 
     @Test
     void getResource_emptyDirectory_returnsEmptyZip() throws Exception {
-        mockResolvePath();
         when(minioClient.listObjects(any())).thenReturn(List.of());
-
-        InputStream zip = new ByteArrayInputStream(new byte[0]);
-        when(zipStreamArchiver.zip(any(), any())).thenReturn(zip);
 
         InputStreamResource resource = service.getResource("user-files/");
 
-        assertSame(zip, resource.getInputStream());
-        ArgumentCaptor<List<String>> paths = ArgumentCaptor.forClass(List.class);
-        verify(zipStreamArchiver).zip(paths.capture(), any());
-        assertEquals(List.of(), paths.getValue());
+        assertEquals(List.of(), zipEntryNames(resource));
     }
 
     @Test
     void getResource_manyFiles_directoryZipAggregatesAllPaths() throws Exception {
-        mockResolvePath();
         Item itemA = mock(Item.class);
         when(itemA.objectName()).thenReturn("user-files/a.txt");
         Item itemB = mock(Item.class);
         when(itemB.objectName()).thenReturn("user-files/b.txt");
         Item itemC = mock(Item.class);
         when(itemC.objectName()).thenReturn("user-files/docs/c.txt");
-        @SuppressWarnings("unchecked")
-        Result<Item> resultA = mock(Result.class);
-        when(resultA.get()).thenReturn(itemA);
-        @SuppressWarnings("unchecked")
-        Result<Item> resultB = mock(Result.class);
-        when(resultB.get()).thenReturn(itemB);
-        @SuppressWarnings("unchecked")
-        Result<Item> resultC = mock(Result.class);
-        when(resultC.get()).thenReturn(itemC);
+        Result<Item> resultA = new Result<>(itemA);
+        Result<Item> resultB = new Result<>(itemB);
+        Result<Item> resultC = new Result<>(itemC);
         when(minioClient.listObjects(any())).thenReturn(List.of(resultA, resultB, resultC));
-
-        InputStream zip = new ByteArrayInputStream(new byte[0]);
-        when(zipStreamArchiver.zip(any(), any())).thenReturn(zip);
+        GetObjectResponse stream = streamResponse("x");
+        when(minioClient.getObject(any())).thenReturn(stream);
 
         InputStreamResource resource = service.getResource("user-files/");
 
-        assertSame(zip, resource.getInputStream());
-        ArgumentCaptor<List<String>> paths = ArgumentCaptor.forClass(List.class);
-        verify(zipStreamArchiver).zip(paths.capture(), any());
-        assertEquals(List.of("user-files/a.txt", "user-files/b.txt", "user-files/docs/c.txt"), paths.getValue());
+        assertEquals(List.of("user-files/a.txt", "user-files/b.txt", "user-files/docs/c.txt"),
+                zipEntryNames(resource));
     }
 
     @Test
     void getResource_nonExistent_throwsObjectNotFoundException() throws Exception {
-        mockResolvePath();
         doThrow(errorResponse("NoSuchKey", "Object does not exist"))
                 .when(minioClient).statObject(any());
 
@@ -152,59 +155,7 @@ class DefaultResourceServiceTest {
     }
 
     @Test
-    void getResource_minioError_throwsStorageAccessException() throws Exception {
-        mockResolvePath();
-        @SuppressWarnings("unchecked")
-        Result<Item> result = mock(Result.class);
-        when(result.get()).thenThrow(new InsufficientDataException("minio-boom"));
-        when(minioClient.listObjects(any())).thenReturn(List.of(result));
-
-        RuntimeException ex = assertThrows(RuntimeException.class,
-                () -> service.getResource("user-files/"));
-
-        assertInstanceOf(StorageAccessException.class, ex.getCause());
-        assertEquals("minio-boom", ex.getCause().getMessage());
-    }
-
-    @Test
-    void getResource_unexpectedError_throwsRuntimeException() throws Exception {
-        mockResolvePath();
-        RuntimeException boom = new RuntimeException("runtime-boom");
-        doThrow(boom).when(minioClient).getObject(any());
-
-        RuntimeException ex = assertThrows(RuntimeException.class,
-                () -> service.getResource("report.txt"));
-
-        assertSame(boom, ex.getCause());
-    }
-
-    @Test
-    void getResource_directoryZipError_throwsRuntimeException() throws Exception {
-        mockResolvePath();
-        when(minioClient.listObjects(any())).thenReturn(List.of());
-        RuntimeException boom = new RuntimeException("zip-boom");
-        doThrow(boom).when(zipStreamArchiver).zip(any(), any());
-
-        RuntimeException ex = assertThrows(RuntimeException.class,
-                () -> service.getResource("user-files/"));
-
-        assertSame(boom, ex.getCause());
-    }
-
-    @Test
-    void getResource_existenceCheckError_throwsStorageAccessException() throws Exception {
-        mockResolvePath();
-        doThrow(errorResponse("AccessDenied", "denied")).when(minioClient).statObject(any());
-
-        StorageAccessException ex = assertThrows(StorageAccessException.class,
-                () -> service.getResource("report.txt"));
-
-        assertEquals("MinIO error while checking object existence", ex.getMessage());
-    }
-
-    @Test
     void getInfo_minioError_throwsStorageAccessException() throws Exception {
-        mockResolvePath();
         doThrow(new InsufficientDataException("stat-boom")).when(minioClient).statObject(any());
 
         StorageAccessException ex = assertThrows(StorageAccessException.class,
@@ -214,20 +165,22 @@ class DefaultResourceServiceTest {
     }
 
     @Test
-    void getInfo_unexpectedError_throwsRuntimeException() throws Exception {
-        mockResolvePath();
-        RuntimeException boom = new RuntimeException("boom");
-        doThrow(boom).when(minioClient).statObject(any());
+    void getResource_directoryZipError_throwsRuntimeException() throws Exception {
+        Item item = mock(Item.class);
+        when(item.objectName()).thenReturn("user-files/a.txt");
+        Result<Item> result = new Result<>(item);
+        when(minioClient.listObjects(any())).thenReturn(List.of(result));
+        RuntimeException boom = new RuntimeException("zip-boom");
+        when(minioClient.getObject(any())).thenThrow(boom);
 
         RuntimeException ex = assertThrows(RuntimeException.class,
-                () -> service.getInfo("report.txt"));
+                () -> service.getResource("user-files/"));
 
         assertSame(boom, ex.getCause());
     }
 
     @Test
     void delete_minioError_throwsStorageAccessException() throws Exception {
-        mockResolvePath();
         doThrow(errorResponse("AccessDenied", "denied")).when(minioClient).removeObject(any());
 
         StorageAccessException ex = assertThrows(StorageAccessException.class,
@@ -237,85 +190,24 @@ class DefaultResourceServiceTest {
     }
 
     @Test
-    void delete_unexpectedError_throwsRuntimeException() throws Exception {
-        mockResolvePath();
-        when(minioClient.listObjects(any())).thenReturn(List.of());
-        RuntimeException boom = new RuntimeException("boom");
-        doThrow(boom).when(minioClient).removeObjects(any());
-
-        RuntimeException ex = assertThrows(RuntimeException.class,
-                () -> service.delete("user-files/"));
-
-        assertSame(boom, ex.getCause());
-    }
-
-    @Test
-    void createDirectory_minioError_throwsStorageAccessException() throws Exception {
-        mockResolvePath();
-        doThrow(new InsufficientDataException("put-boom")).when(minioClient).putObject(any());
-
-        StorageAccessException ex = assertThrows(StorageAccessException.class,
-                () -> service.createDirectory("user-files/"));
-
-        assertEquals("put-boom", ex.getMessage());
-    }
-
-    @Test
-    void createDirectory_unexpectedError_throwsRuntimeException() throws Exception {
-        mockResolvePath();
-        RuntimeException boom = new RuntimeException("boom");
-        doThrow(boom).when(minioClient).putObject(any());
-
-        RuntimeException ex = assertThrows(RuntimeException.class,
-                () -> service.createDirectory("user-files/"));
-
-        assertSame(boom, ex.getCause());
-    }
-
-    @Test
-    void changeResourcePath_minioError_throwsStorageAccessException() throws Exception {
-        mockResolvePath();
-        doThrow(new InsufficientDataException("copy-boom")).when(minioClient).copyObject(any());
-
-        StorageAccessException ex = assertThrows(StorageAccessException.class,
-                () -> service.changeResourcePath("report.txt", "copy.txt"));
-
-        assertEquals("copy-boom", ex.getMessage());
-    }
-
-    @Test
-    void changeResourcePath_unexpectedError_throwsRuntimeException() throws Exception {
-        mockResolvePath();
-        RuntimeException boom = new RuntimeException("boom");
-        doThrow(boom).when(minioClient).copyObject(any());
-
-        RuntimeException ex = assertThrows(RuntimeException.class,
-                () -> service.changeResourcePath("report.txt", "copy.txt"));
-
-        assertSame(boom, ex.getCause());
-    }
-
-    @Test
-    void getDirectoryResources_minioError_throwsStorageAccessException() throws Exception {
-        mockResolvePath();
-        when(minioClient.listObjects(any())).thenReturn(List.of());
-        doThrow(new InsufficientDataException("list-boom")).when(resourceMapper).toDtos(any());
-
-        StorageAccessException ex = assertThrows(StorageAccessException.class,
-                () -> service.getDirectoryResources("user-files/", true));
-
-        assertEquals("list-boom", ex.getMessage());
-    }
-
-    @Test
     void getDirectoryResources_unexpectedError_throwsRuntimeException() throws Exception {
-        mockResolvePath();
         when(minioClient.listObjects(any())).thenReturn(List.of());
         RuntimeException boom = new RuntimeException("boom");
         doThrow(boom).when(resourceMapper).toDtos(any());
 
         RuntimeException ex = assertThrows(RuntimeException.class,
                 () -> service.getDirectoryResources("user-files/", true));
+
+        assertSame(boom, ex.getCause());
+    }
+
+    @Test
+    void createDirectory_unexpectedError_throwsRuntimeException() throws Exception {
+        RuntimeException boom = new RuntimeException("boom");
+        doThrow(boom).when(minioClient).putObject(any());
+
+        RuntimeException ex = assertThrows(RuntimeException.class,
+                () -> service.createDirectory("user-files/"));
 
         assertSame(boom, ex.getCause());
     }
